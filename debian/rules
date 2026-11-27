@@ -1,0 +1,118 @@
+#!/usr/bin/make -f
+#
+# A binary repack. jj is Rust, and building from source would mean vendoring a
+# very large crate graph; upstream publishes a statically linked musl binary,
+# so this packages that, plus the HTML documentation it publishes beside it.
+#
+# UPSTREAM PUBLISHES NO CHECKSUMS AND NO SIGNATURES, and both were looked for:
+# there is no .sha256 asset, and "gh attestation verify" returns 404 for the
+# release artifact, so there is no SLSA provenance either. So
+# debian/upstream/checksums holds sums OBSERVED when the release was first
+# fetched, not an upstream attestation. That still earns its place - it pins
+# exactly what was packaged, so a retagged release or a corrupted download
+# fails the build rather than shipping - but it cannot show the bytes are the
+# ones upstream meant to publish. Compare ruff and zellij in this estate,
+# where upstream does publish a sum; this is the viu case.
+#
+# NOTHING IS DOWNLOADED AT BUILD TIME. See debian/orig-source.sh.
+
+include /usr/share/dpkg/architecture.mk
+include /usr/share/dpkg/pkg-info.mk
+
+%:
+	dh $@
+
+override_dh_auto_configure:
+
+override_dh_auto_build:
+	mkdir -p debian/staged
+	install -m 0755 jj debian/staged/jj
+	for shell in bash zsh fish; do \
+	    ./debian/staged/jj util completion $$shell \
+	        > debian/staged/jj.$$shell; \
+	done
+	# A manual page covering every subcommand - see debian/make-manpage.sh
+	# for why help2man alone is not enough for a 46-subcommand dispatcher,
+	# and for what the page deliberately does not cover.
+	./debian/make-manpage.sh ./debian/staged/jj \
+	    "$(DEB_VERSION_UPSTREAM)" debian/staged/jj.1
+
+override_dh_auto_install:
+	install -D -m 0755 debian/staged/jj debian/jujutsu/usr/bin/jj
+	install -D -m 0644 debian/staged/jj.1 \
+	    debian/jujutsu/usr/share/man/man1/jj.1
+	install -D -m 0644 debian/staged/jj.bash \
+	    debian/jujutsu/usr/share/bash-completion/completions/jj
+	install -D -m 0644 debian/staged/jj.zsh \
+	    debian/jujutsu/usr/share/zsh/vendor-completions/_jj
+	install -D -m 0644 debian/staged/jj.fish \
+	    debian/jujutsu/usr/share/fish/vendor_completions.d/jj.fish
+	# The HTML documentation upstream publishes, in its own package.
+	mkdir -p debian/jujutsu-doc/usr/share/doc/jujutsu-doc/html
+	cp -a doc/. debian/jujutsu-doc/usr/share/doc/jujutsu-doc/html/
+	# EVERY REMOTE FETCH IS REMOVED FROM THE DOCUMENTATION, and this is a
+	# change to upstream's files rather than a lint silencer, so it is worth
+	# being clear about. Each of the 53 pages carried both
+	#
+	#   <link rel="stylesheet" href="https://fonts.googleapis.com/css?...">
+	#   <script src="https://unpkg.com/iframe-worker/shim">
+	#
+	# with nothing bundled locally, so opening the LOCAL documentation would
+	# contact Google and unpkg.com. That is a privacy leak the reader did
+	# not ask for, and it is why the pages look wrong on a machine with no
+	# network.
+	#
+	# Matched by SHAPE rather than by host, because naming hosts is how the
+	# first attempt at this missed the unpkg script entirely: anything that
+	# a browser fetches without being asked - a <link> or a <script src> -
+	# pointing at an absolute http(s) URL comes out. Ordinary <a href>
+	# hyperlinks are left alone; they are not fetched until clicked.
+	find debian/jujutsu-doc/usr/share/doc/jujutsu-doc/html -name '*.html' \
+	    -exec sed -i -E \
+	      -e '/<link[^>]+href="https?:\/\/[^>]*>/d' \
+	      -e 's|<script[^>]+src="https?://[^>]*>[[:space:]]*</script>||g' \
+	      -e 's|<script[^>]+src="https?://[^>]*>||g' {} +
+	# Fail the build if any survived, rather than finding out from a
+	# lintian run later. This is the check that would have caught the
+	# unpkg script the first time.
+	! grep -rqE '<(link|script)[^>]+(href|src)="https?://' \
+	    debian/jujutsu-doc/usr/share/doc/jujutsu-doc/html \
+	    || { echo "a remote fetch survived in the documentation" >&2; \
+	         grep -rhoE '<(link|script)[^>]+(href|src)="https?://[^"]*"' \
+	           debian/jujutsu-doc/usr/share/doc/jujutsu-doc/html \
+	           | sort -u >&2; exit 1; }
+
+override_dh_auto_test:
+	# A checksum says the bytes are right; this says they work. "jj git
+	# init" in a throwaway directory exercises the storage layer rather
+	# than just the argument parser, which is the part a repack could
+	# plausibly have broken.
+	./debian/staged/jj --version
+	rm -rf debian/staged/selftest
+	mkdir -p debian/staged/selftest
+	cd debian/staged/selftest \
+	    && ../jj git init . >/dev/null \
+	    && ../jj status >/dev/null \
+	    && test -d .jj \
+	    || { echo "jj could not create and read a repository" >&2; exit 1; }
+	rm -rf debian/staged/selftest
+
+override_dh_auto_clean:
+	rm -rf debian/staged
+
+# Statically linked: nothing dynamic to scan, and leaving this on would leave
+# ${shlibs:Depends} unresolved and emit an empty Depends field.
+override_dh_shlibdeps:
+
+# dh_strip IS left enabled, unlike zellij and ruff whose published binaries
+# arrive stripped. Measured: "file" calls this one "not stripped", and
+# stripping takes it from 33,269,544 bytes to roughly 24 MB. The only loss is
+# symbol names in a Rust panic backtrace.
+
+# No automatic -dbgsym package. Stripping is worth it for the size, but a
+# debug-symbol package for a repacked upstream binary has no matching source
+# to be useful against, and it would be an artifact built on every run and
+# published nowhere. The trade is explicit: panics in this binary will show
+# addresses rather than symbol names.
+override_dh_strip:
+	dh_strip --no-automatic-dbgsym

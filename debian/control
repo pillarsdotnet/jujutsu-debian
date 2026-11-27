@@ -1,0 +1,68 @@
+Source: jujutsu
+Section: vcs
+Priority: optional
+Maintainer: Robert August Vincent II <pillarsdotnet@gmail.com>
+Build-Depends:
+ debhelper-compat (= 13),
+ help2man,
+Standards-Version: 4.7.0
+Homepage: https://github.com/jj-vcs/jj
+Rules-Requires-Root: no
+Vcs-Git: ssh://forgejo@forgejo.bobbalisa.org:65432/pillarsdotnet/jujutsu-debian.git
+Vcs-Browser: https://forgejo.bobbalisa.org/pillarsdotnet/jujutsu-debian
+
+Package: jujutsu
+Architecture: amd64
+Multi-Arch: foreign
+# ${misc:Depends} alone. The binary is statically linked, so it has no library
+# dependencies to declare, and naming one to fill the field would be false.
+# dpkg omits the field when the substitution is empty, which is correct and is
+# NOT the same as emitting an empty "Depends:" - that crashes
+# apt-xapian-index's relations plugin and aborts the index rebuild for the
+# whole system (Debian #1155492, Launchpad #2177236).
+Depends:
+ ${misc:Depends},
+# Suggests rather than Recommends: the HTML documentation is 9 MB and the tool
+# is perfectly usable without it, since the generated manual page covers every
+# subcommand.
+Suggests:
+ jujutsu-doc,
+Description: Git-compatible version control system
+ Jujutsu is a version control system that reads and writes Git repositories
+ while presenting a different model of working in them. The working copy is
+ itself a commit, recorded automatically as files change, so there is no
+ staging area and nothing to stash: an interrupted change is already saved and
+ can be set aside by moving to another commit.
+ .
+ Operations are recorded in an operation log, and any of them - including a
+ rebase, an abandon or a conflicted merge - can be undone. Conflicts are
+ recorded in commits rather than blocking the operation that caused them, so a
+ rebase always completes and the conflicts can be resolved afterwards, in any
+ order.
+ .
+ Because it uses Git's storage format it can be pointed at an existing clone
+ and used alongside colleagues who are using Git, with no change to the
+ repository they share.
+ .
+ This package repackages the upstream release binary, which is built against
+ musl and statically linked. Unlike a bare binary drop it also ships bash, zsh
+ and fish completions and a manual page covering all 46 subcommands, both
+ generated from the shipped binary.
+
+Package: jujutsu-doc
+Architecture: all
+Multi-Arch: foreign
+Section: doc
+Depends:
+ ${misc:Depends},
+Description: Git-compatible version control system (HTML documentation)
+ Jujutsu is a version control system that reads and writes Git repositories
+ while presenting a different model of working in them.
+ .
+ This package contains the HTML documentation that upstream publishes as a
+ release artifact: the tutorial, the comparisons with Git and other systems,
+ the configuration and revset references, and the FAQ.
+ .
+ It is a separate package because it is 9 MB installed, which does not belong
+ in a package whose purpose is a single binary - and the jujutsu package's
+ manual page already documents every subcommand without it.

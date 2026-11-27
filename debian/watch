@@ -1,0 +1,15 @@
+version=4
+# Two assets, so two stanzas: the binary tarball as the orig and the HTML
+# documentation as the "doc" component.
+#
+# uscan will fetch these, but it CANNOT verify them - upstream publishes no
+# checksum file and no signature - which is why debian/orig-source.sh exists
+# and records sums of its own. Use "uscan --report" to learn there is a new
+# version.
+opts="filenamemangle=s%.*/v?([\d.]+)/jj-v[\d.]+-x86_64-unknown-linux-musl\.tar\.gz%jj-$1.tar.gz%" \
+  https://github.com/jj-vcs/jj/releases \
+  (?:.*?/)?v?([\d.]+)/jj-v[\d.]+-x86_64-unknown-linux-musl\.tar\.gz debian uupdate
+
+opts="component=doc,filenamemangle=s%.*/v?([\d.]+)/jj-v[\d.]+-docs-html\.tar\.gz%jj-docs-$1.tar.gz%" \
+  https://github.com/jj-vcs/jj/releases \
+  (?:.*?/)?v?([\d.]+)/jj-v[\d.]+-docs-html\.tar\.gz debian uupdate

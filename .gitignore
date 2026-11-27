@@ -1,0 +1,16 @@
+# Upstream payload, fetched and verified by debian/orig-source.sh rather than
+# committed.
+/jj
+/LICENSE
+/README.md
+/doc/
+
+# debhelper build products
+/debian/.debhelper/
+/debian/debhelper-build-stamp
+/debian/files
+/debian/staged/
+/debian/jujutsu/
+/debian/jujutsu-doc/
+/debian/*.substvars
+/debian/*.debhelper.log
