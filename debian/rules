@@ -81,6 +81,20 @@ override_dh_auto_install:
 	         grep -rhoE '<(link|script)[^>]+(href|src)="https?://[^"]*"' \
 	           debian/jujutsu-doc/usr/share/doc/jujutsu-doc/html \
 	           | sort -u >&2; exit 1; }
+	# AND EVERY TIMESTAMP IS RAISED TO SOURCE_DATE_EPOCH, because the
+	# component tarball is packed with --mtime="@0" to make it reproducible
+	# (see debian/orig-source.sh) and "cp -a" above carries those
+	# timestamps straight into the package - where lintian calls each one
+	# "package-contains-ancient-file 1970-01-01" and fails the build. It
+	# reported 60 of them.
+	#
+	# SOURCE_DATE_EPOCH is the changelog date, so this stays reproducible:
+	# the value comes from a committed file, not from the clock. It is also
+	# what every other file in this package ends up with, since dpkg-deb
+	# clamps mtimes DOWN to SOURCE_DATE_EPOCH - what it will not do is raise
+	# one, which is why @0 survives all the way into the .deb.
+	find debian/jujutsu-doc/usr/share/doc/jujutsu-doc/html -print0 \
+	    | xargs -0r touch --no-dereference --date="@$(SOURCE_DATE_EPOCH)"
 
 override_dh_auto_test:
 	# A checksum says the bytes are right; this says they work. "jj git
