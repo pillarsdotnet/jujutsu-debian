@@ -1,32 +1,159 @@
 #!/usr/bin/make -f
 #
-# A binary repack. jj is Rust, and building from source would mean vendoring a
-# very large crate graph; upstream publishes a statically linked musl binary,
-# so this packages that, plus the HTML documentation it publishes beside it.
+# A SOURCE BUILD, not a repack, and the scan is the whole reason. A prebuilt
+# Rust binary records nothing about what went into it - Rust embeds no module
+# list the way Go does - so `trivy rootfs` over upstream's published jj read
+# zero language-specific files and reported zero findings without having looked
+# at any of the 547 crates inside it. Building here with "cargo auditable"
+# writes the crate list into a .dep-v0 section, which trivy reads as a
+# "rustbinary" target.
 #
-# UPSTREAM PUBLISHES NO CHECKSUMS AND NO SIGNATURES, and both were looked for:
-# there is no .sha256 asset, and "gh attestation verify" returns 404 for the
-# release artifact, so there is no SLSA provenance either. So
-# debian/upstream/checksums holds sums OBSERVED when the release was first
-# fetched, not an upstream attestation. That still earns its place - it pins
-# exactly what was packaged, so a retagged release or a corrupted download
-# fails the build rather than shipping - but it cannot show the bytes are the
-# ones upstream meant to publish. Compare ruff and zellij in this estate,
-# where upstream does publish a sum; this is the viu case.
+# THE REPACK WAS NOT WRONG ABOUT COST, only about what it was buying. Its note
+# said building from source "would mean vendoring a very large crate graph",
+# and that is true: 547 crates, against ruff's and zellij's hundreds. What it
+# did not say is that the gate it passed was reading nothing, so the zero in
+# the report was the scanner's silence rather than the package's cleanliness.
+# Six siblings were converted for this reason on 2026-12-09 and three of them
+# were found to be shipping a vulnerable crate. This is the seventh.
 #
-# NOTHING IS DOWNLOADED AT BUILD TIME. See debian/orig-source.sh.
+# NOTHING IS DOWNLOADED AT BUILD TIME. debian/orig-source.sh clones the source
+# at a pinned commit and fetches the crates beforehand, writing them as the
+# orig tarball and a component that dpkg-source unpacks here as vendor/. The
+# build runs with CARGO_NET_OFFLINE set, so a missing crate fails instead of
+# being fetched.
+#
+# THE HTML DOCUMENTATION IS STILL UPSTREAM'S PUBLISHED ARTIFACT, unpacked from
+# a second component as doc/ - see debian/orig-source.sh for why 9 MB of prose
+# did not need a Python toolchain built around it.
+#
+# NO JOB CAP, unlike the sibling uv package, and that is measured rather than
+# assumed - see override_dh_auto_build.
 
 include /usr/share/dpkg/architecture.mk
 include /usr/share/dpkg/pkg-info.mk
 
+export CARGO_NET_OFFLINE = true
+export CARGO_HOME = $(CURDIR)/debian/cargo-home
+# WHICH RUST, read from debian/control rather than written here, so the
+# compiler is named in one place only: apt installs what Build-Depends asks
+# for, and this uses what apt installed. Ubuntu's versioned rust packages
+# install outside PATH, under /usr/lib/rust-<x.y>/bin, so the directory has to
+# be named rather than found. ":=" because this shells out - a recursive
+# variable would re-run grep at every reference.
+RUST_MM := $(shell grep -oE '\brustc-1\.[0-9]+' debian/control | head -1 | sed 's/^rustc-//')
+RUST_BIN = /usr/lib/rust-$(RUST_MM)/bin
+CARGO = $(RUST_BIN)/cargo
+
+# THE COMMIT THE VERSION STRING CARRIES, read from the same committed file
+# that debian/orig-source.sh clones and verifies against. See the long note in
+# override_dh_auto_build for why this is set rather than left to be discovered.
+SOURCE_COMMIT := $(shell sed -e 's/#.*//' -e '/^[[:space:]]*$$/d' \
+    debian/upstream/source-commit | tr -d '[:space:]')
+
 %:
 	dh $@
 
+# dh_update_autotools_config REWRITES config.guess AND config.sub with the
+# distro's copies, and some crates vendor an autotools tree whose copies are
+# listed in that crate's .cargo-checksum.json - so the rewrite breaks the
+# build before a line is compiled. Nothing here is built by autotools as far
+# as dh is concerned. Both steps are skipped in every Rust package in this
+# estate whether or not it vendors such a crate today, since which crates do
+# is not this packaging's decision to track.
+override_dh_update_autotools_config:
+
+override_dh_autoreconf:
+
 override_dh_auto_configure:
+	# Point cargo at the vendored crates. Written here rather than carried in
+	# the source package because the path is this build directory's.
+	mkdir -p .cargo
+	printf '%s\n' \
+	    '[source.crates-io]' \
+	    'replace-with = "vendored-sources"' \
+	    '' \
+	    '[source.vendored-sources]' \
+	    'directory = "vendor"' \
+	    > .cargo/config.toml
+	# Prove the toolchain and the audit wrapper are the ones intended, in the
+	# log, before a long compile rather than after it. The wrapper's version
+	# comes from dpkg rather than from running it: "cargo-auditable" refuses
+	# to be invoked directly ("should be invoked through Cargo") and exits
+	# non-zero, so asking it here fails the build.
+	# A readable failure if Build-Depends and the installed toolchain ever
+	# disagree: without this the next line dies with a bare "No such file or
+	# directory" and no hint that the version is what is wrong.
+	test -n '$(RUST_MM)' || { echo "debian/control names no rustc-<x.y>" >&2; exit 1; }
+	test -x $(CARGO) || { echo "rustc-$(RUST_MM) is not installed: no $(CARGO)" >&2; exit 1; }
+	$(RUST_BIN)/rustc --version
+	$(CARGO) --version
+	dpkg-query -W -f='cargo-auditable $${Version}\n' cargo-auditable
 
 override_dh_auto_build:
+	# --locked: refuse to build if Cargo.lock would have to change, which
+	# offline it could not anyway - this turns a silent resolution difference
+	# into a failure.
+	#
+	# ONLY THE ONE BIN THIS PACKAGE INSTALLS. The workspace also carries
+	# gen-protos, which regenerates the committed protobuf code and is the
+	# only thing here that would want protoc; the five fake-* test helper
+	# binaries behind the test-fakes feature; and lib/testutils. None is
+	# installed, and gen-protos is a workspace member rather than a
+	# dependency of anything, so restricting the build is what keeps protoc
+	# off the Build-Depends line as well as off the clock.
+	#
+	# THE VERSION STRING IS TOLD WHICH COMMIT IT IS, and this is the subtle
+	# part of the conversion. cli/build.rs appends a commit hash to the
+	# version, which it looks for in three places in order: the
+	# NIX_JJ_GIT_HASH environment variable, then "jj log", then
+	# "git rev-parse HEAD". debian/orig-source.sh deletes .git before packing,
+	# so neither command has anything to say about THIS tree - but both
+	# inherit the build directory, and git walks UP from it. A build run
+	# anywhere under some other checkout would stamp that unrelated
+	# repository's HEAD into "jj --version", which is a different binary on a
+	# different machine from the same source.
+	#
+	# Leaving all three unset would be deterministic too, and would produce a
+	# bare "jj 0.48.0" - but upstream's own release binary reports
+	# "jj 0.48.0-7c41378...", so that would quietly drop information this
+	# package has been carrying all along. Naming the commit explicitly keeps
+	# the string upstream's shape, and takes it from debian/upstream/
+	# source-commit, the same committed file orig-source.sh verifies the clone
+	# against. Nothing is discovered; one file decides, and dh_auto_test
+	# checks the result rather than trusting it.
+	#
+	# GIT_DIR still points at nothing, as a belt: a non-empty
+	# NIX_JJ_GIT_HASH means git is never consulted, so this only matters if
+	# that file is ever emptied - in which case git must fail rather than go
+	# looking for an answer somewhere up the tree.
+	test -n '$(SOURCE_COMMIT)' \
+	    || { echo "debian/upstream/source-commit is empty" >&2; exit 1; }
+	#
+	# NO -j CAP HERE, where the sibling uv package computes one from the
+	# cgroup memory limit in debian/cargo-jobs.sh. uv needs it: sixteen rustc
+	# processes sharing 4 GiB killed five of its compilers, and a CI job gets
+	# exactly that - acermagic is the only host with forgejo_runner_enabled
+	# true, it has 16 cores, and roles/forgejo gives the job container
+	# --memory 4g and no --cpus.
+	#
+	# Crate count is not what decides whether that happens: atuin's 843 build
+	# through at 16 jobs and so do zellij's 656, while uv's died. A few
+	# unusually large crates are what decides it, and jj has none - measured
+	# 2026-12-09 under exactly those conditions, 532 vendored crates linked in
+	# 7m 51s on 26.10 and 7m 38s on 26.04 with no compiler killed. uv's
+	# debian/cargo-jobs.sh is the general form of the fix if that ever
+	# changes.
+	GIT_DIR=/nonexistent NIX_JJ_GIT_HASH='$(SOURCE_COMMIT)' \
+	    PATH="$(RUST_BIN):$$PATH" \
+	    cargo auditable build --release --locked --offline --bin jj
+	# A build that produced no audit section would scan as nothing and pass,
+	# which is the failure this package exists to stop. Check it rather than
+	# trust the wrapper ran.
+	readelf -S target/release/jj | grep -q '\.dep-v0' \
+	    || { echo "no .dep-v0 section: the audit data is missing, so the" >&2; \
+	         echo "vulnerability scan downstream would read nothing" >&2; exit 1; }
 	mkdir -p debian/staged
-	install -m 0755 jj debian/staged/jj
+	install -m 0755 target/release/jj debian/staged/jj
 	for shell in bash zsh fish; do \
 	    ./debian/staged/jj util completion $$shell \
 	        > debian/staged/jj.$$shell; \
@@ -81,27 +208,37 @@ override_dh_auto_install:
 	         grep -rhoE '<(link|script)[^>]+(href|src)="https?://[^"]*"' \
 	           debian/jujutsu-doc/usr/share/doc/jujutsu-doc/html \
 	           | sort -u >&2; exit 1; }
-	# AND EVERY TIMESTAMP IS RAISED TO SOURCE_DATE_EPOCH, because the
-	# component tarball is packed with --mtime="@0" to make it reproducible
-	# (see debian/orig-source.sh) and "cp -a" above carries those
-	# timestamps straight into the package - where lintian calls each one
-	# "package-contains-ancient-file 1970-01-01" and fails the build. It
-	# reported 60 of them.
+	# TIMESTAMPS, which are now belt as well as braces. The component
+	# tarball used to be packed with --mtime="@0", "cp -a" carried 1970 into
+	# the package, and lintian reported 60 files as
+	# "package-contains-ancient-file". debian/orig-source.sh now packs every
+	# archive at SOURCE_DATE_EPOCH instead, so the dates arrive correct and
+	# this line has nothing left to raise. It stays because it costs a
+	# traversal and defends against an upstream mtime surviving a future
+	# change to how the component is assembled, and because dpkg-deb clamps
+	# mtimes DOWN to SOURCE_DATE_EPOCH but will never raise one.
 	#
 	# SOURCE_DATE_EPOCH is the changelog date, so this stays reproducible:
-	# the value comes from a committed file, not from the clock. It is also
-	# what every other file in this package ends up with, since dpkg-deb
-	# clamps mtimes DOWN to SOURCE_DATE_EPOCH - what it will not do is raise
-	# one, which is why @0 survives all the way into the .deb.
+	# the value comes from a committed file, not from the clock.
 	find debian/jujutsu-doc/usr/share/doc/jujutsu-doc/html -print0 \
 	    | xargs -0r touch --no-dereference --date="@$(SOURCE_DATE_EPOCH)"
 
 override_dh_auto_test:
-	# A checksum says the bytes are right; this says they work. "jj git
-	# init" in a throwaway directory exercises the storage layer rather
-	# than just the argument parser, which is the part a repack could
-	# plausibly have broken.
+	# The binary runs, and reports the version AND the commit this packaging
+	# pins - not one picked up from whatever repository the build directory
+	# happened to sit under. See the note in dh_auto_build for how that could
+	# happen and why it would be invisible without this check.
 	./debian/staged/jj --version
+	./debian/staged/jj --version \
+	    | grep -qx 'jj $(DEB_VERSION_UPSTREAM)-$(SOURCE_COMMIT)' \
+	    || { echo "jj --version is not the packaged version and pinned" >&2; \
+	         echo "commit. Expected:" >&2; \
+	         echo "  jj $(DEB_VERSION_UPSTREAM)-$(SOURCE_COMMIT)" >&2; \
+	         echo "Got:" >&2; ./debian/staged/jj --version >&2; exit 1; }
+	# And that it works: "jj git init" in a throwaway directory exercises the
+	# storage layer rather than just the argument parser. It also exercises
+	# the "git" cargo feature, which is on by default and which this package
+	# would be close to pointless without.
 	rm -rf debian/staged/selftest
 	mkdir -p debian/staged/selftest
 	cd debian/staged/selftest \
@@ -110,23 +247,52 @@ override_dh_auto_test:
 	    && test -d .jj \
 	    || { echo "jj could not create and read a repository" >&2; exit 1; }
 	rm -rf debian/staged/selftest
+	# The markdown reference material is compiled in with include_str!, so
+	# this asks the binary for a page rather than trusting that the source
+	# tree had it. A build that silently lost docs/ would still install a
+	# working jj whose "jj help -k revsets" is empty.
+	#
+	# -k IS REQUIRED and the first version of this check left it out. The
+	# keywords are not subcommands: cli/src/commands/help.rs declares
+	# "keyword" with conflicts_with = "command", so "jj help revsets" is read
+	# as a request for help on a subcommand called revsets and fails with
+	# "unrecognized subcommand" - which is a different failure from the one
+	# this line is looking for, and would have been indistinguishable in a log
+	# if the message did not say which it was.
+	./debian/staged/jj help -k revsets | grep -q . \
+	    || { echo "jj help -k revsets is empty: the markdown reference" >&2; \
+	         echo "material compiled in with include_str! is missing" >&2; \
+	         exit 1; }
 
 override_dh_auto_clean:
-	rm -rf debian/staged
+	rm -rf debian/staged debian/cargo-home target .cargo
 
-# Statically linked: nothing dynamic to scan, and leaving this on would leave
-# ${shlibs:Depends} unresolved and emit an empty Depends field.
-override_dh_shlibdeps:
+# dh_shlibdeps AND dh_strip ARE BOTH ENABLED NOW, where both were disabled for
+# the repack. This is built from source against the series' glibc, so there
+# are real library dependencies to find and ${shlibs:Depends} resolves; and
+# the binary is no longer upstream's musl one, so dh_strip has ordinary work.
+# Stripping does NOT remove the .dep-v0 section, which is not a debug section,
+# so the scan still reads the crate list afterwards - measured on the sibling
+# viu package, which kept it through a 4,720,904 to 3,660,344 byte strip.
 
-# dh_strip IS left enabled, unlike zellij and ruff whose published binaries
-# arrive stripped. Measured: "file" calls this one "not stripped", and
-# stripping takes it from 33,269,544 bytes to roughly 24 MB. The only loss is
-# symbol names in a Rust panic backtrace.
+# dh_clean DELETES EVERY FILE WHOSE NAME CONTAINS ".orig", treating them as
+# patch backups, and "cargo vendor" writes a Cargo.toml.orig into every
+# vendored crate and lists it in that crate's .cargo-checksum.json. Letting
+# that happen breaks the build with
+#
+#   error: failed to calculate checksum of: vendor/clap/Cargo.toml.orig
+#
+# which is not hypothetical: dpkg-buildpackage runs the clean target before
+# the build, so it bit the viu package on its first gated run. -X excludes by
+# substring, so this keeps the vendored files and still cleans everything
+# else.
+override_dh_clean:
+	dh_clean -XCargo.toml.orig
 
-# No automatic -dbgsym package. Stripping is worth it for the size, but a
-# debug-symbol package for a repacked upstream binary has no matching source
-# to be useful against, and it would be an artifact built on every run and
-# published nowhere. The trade is explicit: panics in this binary will show
-# addresses rather than symbol names.
+# NO AUTOMATIC DEBUG PACKAGE. cargo's release profile carries no debug info,
+# so the .ddeb holds nothing and lintian reports
+# "debug-file-with-no-debug-symbols". Stripping still happens; only the
+# useless package is suppressed. The trade is explicit: panics in this binary
+# will show addresses rather than symbol names.
 override_dh_strip:
 	dh_strip --no-automatic-dbgsym

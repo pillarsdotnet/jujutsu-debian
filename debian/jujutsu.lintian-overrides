@@ -1,8 +1,10 @@
-# Statically linked against musl ON PURPOSE: it is what upstream publishes, and
-# it is why this package declares no library dependencies. Building it
-# dynamically would mean building from source, which for a Rust program of this
-# size means vendoring a very large crate graph.
-jujutsu: statically-linked-binary [usr/bin/jj]
+# THE statically-linked-binary OVERRIDE IS GONE as of 0.48.0-2, and its
+# absence is the point rather than an omission: this package is built from
+# source against the series' own libraries, so jj is dynamically linked, it
+# declares real ${shlibs:Depends}, and a security update to a library the
+# estate already tracks reaches it. The override had to exist while the
+# package repacked upstream's musl binary. If lintian ever reports that tag
+# again, something has gone wrong with the build - do not silence it.
 
 # Not going to Debian, so there is no ITP bug for a first upload to close.
 jujutsu: initial-upload-closes-no-bugs

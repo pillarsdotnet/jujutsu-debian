@@ -3,14 +3,23 @@ Upstream-Name: jujutsu
 Upstream-Contact: https://github.com/jj-vcs/jj/issues
 Source: https://github.com/jj-vcs/jj
 Comment:
- This package repackages prebuilt artifacts published by upstream rather than
- compiling from source, so the licence below is the one upstream ships in the
- release tarball rather than one derived from a build of the source tree.
+ This package is built from upstream's source at the commit its release tag
+ names, so the terms below are taken from the LICENSE file in that tree. Until
+ 0.48.0-2 it repacked a prebuilt binary, and this paragraph said so.
  .
- The binary is statically linked and therefore carries code from jujutsu's
- dependencies as well. Upstream does not publish a combined licence listing
- for the release artifact; the terms below are the project's own, taken from
- the LICENSE file inside the tarball.
+ A Rust binary links its dependencies statically whether or not the C library
+ is dynamic, so jj carries code from the 547 crates that Cargo.lock names, all
+ of which are present in this source package under vendor/ with their own
+ licence files. Upstream publishes no combined licence listing for the release
+ artifact and this packaging does not attempt to compose one; the terms below
+ are the project's own.
+ .
+ What the build now records, which the repack could not, is WHICH crates those
+ are: the binary carries a .dep-v0 section written by cargo-auditable, so the
+ crate list travels with the package and a vulnerability scan can read it.
+ .
+ The HTML documentation in jujutsu-doc is upstream's own published artifact,
+ under the same terms.
 
 Files: *
 Copyright: 2022-2026 The Jujutsu Authors

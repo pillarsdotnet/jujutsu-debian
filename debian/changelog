@@ -1,3 +1,43 @@
+jujutsu (0.48.0-2) unstable; urgency=medium
+
+  * Build from upstream's source instead of repacking its release binary, so
+    that the vulnerability scan has something to read. A prebuilt Rust binary
+    records nothing about what went into it, so `trivy rootfs` over the
+    previous package read zero language-specific files and reported zero
+    findings without having examined any of the 547 crates inside it.
+    Building through cargo-auditable writes that crate list into a .dep-v0
+    section, which trivy reads as a rustbinary target. debian/rules fails the
+    build if the section is absent, rather than trusting the wrapper ran.
+  * Pin the source to the commit upstream's release tag names, recorded in
+    debian/upstream/source-commit, and refuse to build if the tag has moved.
+    This replaces checksums of the release binary that were only ever sums
+    observed on a first fetch: upstream publishes no checksum file and no
+    attestation for any artifact, which was checked again.
+  * Link dynamically against this series' libraries rather than statically
+    against musl, so ${shlibs:Depends} resolves and a library security update
+    reaches this binary. Drops the statically-linked-binary lintian override.
+  * Take the compiler from Ubuntu's Rust backport staging PPA as an apt
+    package, named in debian/control's Build-Depends and read from there by
+    both debian/rules and debian/orig-source.sh.
+  * Keep upstream's published HTML documentation as the doc component: it is
+    9 MB of prose that no scanner reads as code, and building it from source
+    would mean a second toolchain for mkdocs and its Python dependencies.
+  * Carry the pinned commit into the version string through build.rs's own
+    NIX_JJ_GIT_HASH variable, so `jj --version` keeps the form upstream's
+    release binary reports and takes it from a committed file rather than
+    from whichever git repository the build directory sits under. Checked in
+    dh_auto_test.
+  * Pack every tarball at SOURCE_DATE_EPOCH rather than at the epoch, which
+    retires the step that had to raise 60 documentation timestamps back out
+    of 1970 to satisfy lintian.
+  * Test that the markdown reference material compiled into the binary is
+    there, by asking it for a page: docs/*.md reach `jj help` through
+    include_str!, so a source tree missing them builds a jj whose help is
+    empty.
+  * Correct debian/copyright, which described a repack.
+
+ -- Robert August Vincent II <pillarsdotnet@gmail.com>  Wed, 09 Dec 2026 22:37:07 -0500
+
 jujutsu (0.48.0-1) unstable; urgency=medium
 
   * New upstream release.
