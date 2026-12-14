@@ -1,6 +1,7 @@
 # Pre-commit hooks for this repository.
 #   * file hygiene — merge markers, TOML/YAML syntax, EOF, trailing whitespace
 #   * shellcheck   — lint the shell scripts
+#   * debputy      — lint the debian/ metadata
 #   * prettier     — format the Markdown and YAML
 #   * markdownlint — lint the Markdown (README.md)
 #   * yamllint     — lint the YAML
@@ -40,6 +41,25 @@ repos:
         entry: shellcheck --severity=warning
         language: system
         types: [shell]
+
+      - id: debputy
+        name: debputy lint
+        # Debian's static checker for debian/: the part of lintian's job that
+        # needs no built package. lintian itself already runs in build-check,
+        # against the .changes, and cannot run here because nothing is built
+        # yet, so this catches what it can before a build is spent finding it.
+        # It does not replace lintian - a bad Section or an unknown field is
+        # still lintian's to report, measured 2026-12-14.
+        #
+        # --linter-exit-code is explicit rather than relied on. Without
+        # python3-lsprotocol debputy prints "this feature requires lsprotocol"
+        # and exits 0, so a hook wired without that package goes green while
+        # checking nothing. lint.yml installs both packages and proves the
+        # tool runs before pre-commit is invoked.
+        entry: debputy lint --linter-exit-code
+        language: system
+        files: ^debian/
+        pass_filenames: false
 
   - repo: https://github.com/rbubley/mirrors-prettier
     # Pinned by COMMIT, not by the tag v3.10.1, which is what that tag
