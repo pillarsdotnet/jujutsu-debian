@@ -11,13 +11,29 @@ version=4
 # release is published rather than in progress. Use "uscan --report" to learn
 # there is a new version, then raise debian/upstream/source-commit and run
 # debian/orig-source.sh.
-opts="filenamemangle=s%.*/v?([\d.]+)/jj-v[\d.]+-x86_64-unknown-linux-musl\.tar\.gz%jj-$1.tar.gz%" \
-  https://github.com/jj-vcs/jj/releases \
-  (?:.*?/)?v?([\d.]+)/jj-v[\d.]+-x86_64-unknown-linux-musl\.tar\.gz debian uupdate
+#
+# BOTH STANZAS WATCH THE API, NOT THE RELEASES PAGE, AND THAT IS NOT A STYLE
+# CHOICE. Until 2026-12-22 they watched https://github.com/jj-vcs/jj/releases
+# and matched asset filenames on it. GitHub no longer writes asset names into
+# that page: each release's file list arrives separately, from
+# /releases/expanded_assets/<tag>, so a scraper sees none of them. uscan
+# reported "In debian/watch no matching files for watch source", which reads
+# exactly like upstream withdrawing the docs tarball this package needs. It
+# had not: the asset was present the whole time, and checking that before
+# believing the warning is the difference between a one-line fix and dropping
+# a binary package. The API lists assets as data and cannot quietly stop.
+#
+# The version is captured from THE TAG in the download URL, not from the
+# filename, because searchmode=plain matches against raw JSON where an
+# unbounded ".*?" will run from one release's asset to another's and report a
+# URL stitched out of two.
+opts="searchmode=plain,filenamemangle=s%.*/jj-v([\d.]+)-x86_64-unknown-linux-musl\.tar\.gz%jj-$1.tar.gz%" \
+  https://api.github.com/repos/jj-vcs/jj/releases \
+  https://github\.com/jj-vcs/jj/releases/download/v([\d.]+)/jj-v[\d.]+-x86_64-unknown-linux-musl\.tar\.gz debian uupdate
 
 # The HTML documentation, which IS packaged as published - as the "doc"
 # component. See debian/orig-source.sh for why 9 MB of prose is not built from
 # source alongside the binary.
-opts="component=doc,filenamemangle=s%.*/v?([\d.]+)/jj-v[\d.]+-docs-html\.tar\.gz%jj-docs-$1.tar.gz%" \
-  https://github.com/jj-vcs/jj/releases \
-  (?:.*?/)?v?([\d.]+)/jj-v[\d.]+-docs-html\.tar\.gz debian uupdate
+opts="searchmode=plain,component=doc,filenamemangle=s%.*/jj-v([\d.]+)-docs-html\.tar\.gz%jj-docs-$1.tar.gz%" \
+  https://api.github.com/repos/jj-vcs/jj/releases \
+  https://github\.com/jj-vcs/jj/releases/download/v([\d.]+)/jj-v[\d.]+-docs-html\.tar\.gz debian uupdate
