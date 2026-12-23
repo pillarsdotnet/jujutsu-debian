@@ -37,7 +37,7 @@ Build-Depends:
 Standards-Version: 4.7.4
 Homepage: https://github.com/jj-vcs/jj
 Rules-Requires-Root: no
-Vcs-Git: ssh://forgejo@forgejo.bobbalisa.org:65432/pillarsdotnet/jujutsu-debian.git
+Vcs-Git: https://forgejo.bobbalisa.org/pillarsdotnet/jujutsu-debian.git
 Vcs-Browser: https://forgejo.bobbalisa.org/pillarsdotnet/jujutsu-debian
 
 Package: jujutsu

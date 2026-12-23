@@ -132,7 +132,7 @@ override_dh_auto_build:
 	# NO -j CAP HERE, where the sibling uv package computes one from the
 	# cgroup memory limit in debian/cargo-jobs.sh. uv needs it: sixteen rustc
 	# processes sharing 4 GiB killed five of its compilers, and a CI job gets
-	# exactly that - acermagic is the only host with forgejo_runner_enabled
+	# exactly that - the CI host is the only one with forgejo_runner_enabled
 	# true, it has 16 cores, and roles/forgejo gives the job container
 	# --memory 4g and no --cpus.
 	#
